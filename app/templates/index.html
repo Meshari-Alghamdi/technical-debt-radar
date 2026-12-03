@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <h1>How much cleanup is hiding in your code?</h1>
+  <p class="lede">Point the radar at a repository. It reads Python and Java code, measures complexity, copy-paste,
+    untested modules and risky dependencies, then tells you what to fix first and how many hours it will save.</p>
+  <form class="scan-form" method="post" action="/scan">
+    <label for="source">Git URL or local folder</label>
+    <div class="row">
+      <input id="source" name="source" required placeholder="https://github.com/user/project  or  /path/to/project" autofocus>
+      <button type="submit">Analyze</button>
+    </div>
+  </form>
+</section>
+
+<section>
+  <h2>Repositories</h2>
+  {% if open_tasks %}<p class="muted small">You have <a href="/tasks">{{ open_tasks }} open task{{ 's' if open_tasks != 1 }}</a>.</p>{% endif %}
+  {% if not repos %}
+    <p class="empty">Nothing scanned yet. Paste a repository above to get the first report.</p>
+  {% else %}
+  <table class="repos">
+    <thead><tr><th>Repository</th><th>Last scan</th><th>Grade</th><th class="num">Debt</th><th></th></tr></thead>
+    <tbody>
+    {% for r in repos %}
+      {% set s = latest[r.id] %}
+      <tr>
+        <td><strong>{{ r.name }}</strong><div class="muted small">{{ r.source }}</div></td>
+        <td>{% if s %}{{ s.started_at.strftime("%d %b %Y, %H:%M") }} <span class="muted">({{ s.status }})</span>{% else %}—{% endif %}</td>
+        <td>{% if s and s.grade %}<span class="grade g-{{ s.grade }}">{{ s.grade }}</span>{% else %}—{% endif %}</td>
+        <td class="num">{% if s and s.status == "done" %}{{ s.total_hours }} h{% else %}—{% endif %}</td>
+        <td class="actions">
+          {% if s %}<a href="/scan/{{ s.id }}">Open report</a>{% endif %}
+          <form method="post" action="/repo/{{ r.id }}/rescan"><button class="ghost" type="submit">Scan again</button></form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endblock %}

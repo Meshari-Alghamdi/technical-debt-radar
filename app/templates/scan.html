@@ -1,0 +1,211 @@
+{% extends "base.html" %}
+{% block title %}{{ repo.name }} · Technical Debt Radar{% endblock %}
+{% block content %}
+
+<nav class="crumbs"><a href="/">Repositories</a> / {{ repo.name }}</nav>
+
+{% if scan.status in ["queued", "running"] %}
+  <section class="wait" data-scan="{{ scan.id }}">
+    <h1>Analyzing {{ repo.name }}</h1>
+    <p class="lede">Cloning, measuring complexity, looking for duplicates, checking dependencies. Usually under a minute.</p>
+    <div class="bar"><div class="bar-fill"></div></div>
+  </section>
+
+{% elif scan.status == "failed" %}
+  <section>
+    <h1>Scan could not finish</h1>
+    <p class="error">{{ scan.error }}</p>
+    <p>Check that the URL is public and the repository contains Python or Java files, then <a href="/">try again</a>.</p>
+  </section>
+
+{% else %}
+  <section class="summary">
+    <div class="headline">
+      <div class="total">
+        <span class="big">{{ scan.total_hours }}</span>
+        <span class="unit">hours of technical debt</span>
+      </div>
+      <div class="facts">
+        <div><span class="grade g-{{ scan.grade }}">{{ scan.grade }}</span> health grade</div>
+        <div>≈ {{ "{:,}".format(cost) }} SAR at {{ rate }} SAR/h</div>
+        <div>{{ scan.files_scanned }} {{ scan.language | capitalize }} files · {{ "{:,}".format(scan.lines_of_code) }} lines</div>
+        {% if progress is not none %}
+          <div>{{ assignments_fixed }} of {{ assignments_total }} assigned fixes verified ({{ progress }}%)</div>
+        {% endif %}
+        {% if previous %}
+          {% set delta = (scan.total_hours - previous.total_hours) | round(1) %}
+          <div class="{{ 'up' if delta > 0 else 'down' }}">{{ '+' if delta > 0 else '' }}{{ delta }} h since last scan</div>
+        {% endif %}
+      </div>
+    </div>
+
+    {% set t = scan.total_hours if scan.total_hours > 0 else 1 %}
+    <div class="meter" role="img" aria-label="Debt split by category">
+      <div class="seg complexity" style="width:{{ scan.complexity_hours / t * 100 }}%"></div>
+      <div class="seg duplication" style="width:{{ scan.duplication_hours / t * 100 }}%"></div>
+      <div class="seg testing" style="width:{{ scan.testing_hours / t * 100 }}%"></div>
+      <div class="seg dependency" style="width:{{ scan.dependency_hours / t * 100 }}%"></div>
+    </div>
+    <ul class="legend">
+      <li><i class="complexity"></i>Complex functions <b>{{ scan.complexity_hours }} h</b></li>
+      <li><i class="duplication"></i>Copy-pasted code <b>{{ scan.duplication_hours }} h</b></li>
+      <li><i class="testing"></i>Untested code <b>{{ scan.testing_hours }} h</b></li>
+      <li><i class="dependency"></i>Dependencies <b>{{ scan.dependency_hours }} h</b></li>
+    </ul>
+  </section>
+
+  <div class="two-col charts">
+    <section>
+      <h2>Debt by category</h2>
+      <canvas id="byCategory" height="240"></canvas>
+    </section>
+    <section>
+      <h2>Top files by debt</h2>
+      <canvas id="byFile" height="240"></canvas>
+    </section>
+  </div>
+
+  {% if scan.notes %}<section class="notes"><h2>Worth knowing</h2><p>{{ scan.notes }}</p></section>{% endif %}
+
+  {% if top %}
+  <section class="recommend">
+    <h2>Start here</h2>
+    <p class="lede">These three fixes take about <b>{{ quick_win_hours }} h</b> and remove <b>{{ quick_win_saves }} h</b> of debt — the best return for the effort.</p>
+    <ol class="steps">
+      {% for i in top %}
+      <li>
+        <div class="step-title"><span class="chip {{ i.category }}">{{ i.category }}</span> {{ i.title }}</div>
+        <div class="muted small">{{ i.path }}{% if i.line %}:{{ i.line }}{% endif %}</div>
+        <p>{{ i.detail }}</p>
+        <div class="effort">~{{ i.fix_hours }} h to fix · removes {{ i.debt_hours }} h</div>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+  {% endif %}
+
+  {% if role == "manager" %}
+  <section>
+    <h2>Trend</h2>
+    <canvas id="trend" height="220"></canvas>
+    {% if history | length < 2 %}<p class="muted small">One scan so far.</p>{% endif %}
+    <p class="muted small">File-level detail is available to developers and team leads.</p>
+  </section>
+  {% else %}
+  <div class="two-col">
+    <section>
+      <h2>Where the debt lives</h2>
+      <table class="files">
+        <thead><tr><th>File</th><th class="num">Lines</th><th class="num">Max CC</th><th class="num">Dups</th><th>Tests</th><th class="num">Debt</th></tr></thead>
+        <tbody>
+        {% for f in files[:25] %}
+          <tr>
+            <td><div class="heat" style="--w:{{ f.hours / max_file_hours * 100 }}%"><span>{{ f.path }}</span></div></td>
+            <td class="num">{{ f.lines }}</td>
+            <td class="num {{ 'bad' if f.max_complexity > 10 }}">{{ f.max_complexity or '—' }}</td>
+            <td class="num {{ 'bad' if f.duplicate_blocks }}">{{ f.duplicate_blocks or '—' }}</td>
+            <td>{% if f.has_tests is none %}<span class="muted">—</span>{% elif f.has_tests %}✓{% else %}<span class="bad">none</span>{% endif %}</td>
+            <td class="num"><b>{{ f.hours }} h</b></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% if files | length > 25 %}<p class="muted small">Showing the 25 files with the most debt.</p>{% endif %}
+    </section>
+
+    <section>
+      <h2>Trend</h2>
+      <canvas id="trend" height="220"></canvas>
+      {% if history | length < 2 %}
+        <p class="muted small">One scan so far. Fix something, scan again, and the line will show whether debt went down.</p>
+      {% endif %}
+      <form method="post" action="/repo/{{ repo.id }}/rescan"><button type="submit">Scan again</button></form>
+    </section>
+  </div>
+
+  <section>
+    <h2>All findings ({{ issues | length }})</h2>
+    {% if role == "lead" and not developers %}<p class="muted small">No developer accounts exist yet, so findings cannot be assigned.</p>{% endif %}
+    <table class="issues">
+      <thead><tr><th>Category</th><th>Finding</th><th class="num">Fix</th><th class="num">Saves</th><th>Assigned</th></tr></thead>
+      <tbody>
+      {% for i in issues %}
+        {% set a = assignments_by_key.get(i.key) %}
+        <tr>
+          <td><span class="chip {{ i.category }}">{{ i.category }}</span></td>
+          <td>{{ i.title }}<div class="muted small">{{ i.path }}{% if i.line %}:{{ i.line }}{% endif %} — {{ i.detail }}</div></td>
+          <td class="num">{{ i.fix_hours }} h</td>
+          <td class="num">{{ i.debt_hours }} h</td>
+          <td class="assign">
+            {% if role == "lead" and developers %}
+              <form method="post" action="/assign">
+                <input type="hidden" name="repo_id" value="{{ repo.id }}">
+                <input type="hidden" name="issue_key" value="{{ i.key }}">
+                <input type="hidden" name="title" value="{{ i.title }}">
+                <input type="hidden" name="back" value="/scan/{{ scan.id }}">
+                <select name="assignee_id" onchange="this.form.submit()">
+                  <option value="" {% if not a %}selected{% endif %}>—</option>
+                  {% for d in developers %}<option value="{{ d.id }}" {% if a and a.assignee_id == d.id %}selected{% endif %}>{{ d.name }}</option>{% endfor %}
+                </select>
+              </form>
+            {% elif a %}
+              {{ users_by_id[a.assignee_id].name }} <span class="status s-{{ a.status }}">{{ a.status.replace("_", " ") }}</span>
+            {% else %}<span class="muted">—</span>{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if scan.status in ["queued", "running"] %}
+<script>
+  const id = document.querySelector('.wait').dataset.scan;
+  const poll = setInterval(async () => {
+    const r = await fetch('/api/scan/' + id); const j = await r.json();
+    if (j.status === 'done' || j.status === 'failed') { clearInterval(poll); location.reload(); }
+  }, 1500);
+</script>
+{% elif scan.status == "done" %}
+<script src="/static/chart.umd.js"></script>
+<script>
+  const C = { complexity:'#B4530A', duplication:'#D98E04', testing:'#5B7DB1', dependency:'#7A4E9E' };
+  Chart.defaults.font.family = 'Manrope, system-ui, sans-serif';
+
+  new Chart(document.getElementById('byCategory'), {
+    type: 'doughnut',
+    data: {
+      labels: ['Complex functions', 'Copy-pasted code', 'Untested code', 'Dependencies'],
+      datasets: [{ data: [{{ scan.complexity_hours }}, {{ scan.duplication_hours }}, {{ scan.testing_hours }}, {{ scan.dependency_hours }}],
+                   backgroundColor: [C.complexity, C.duplication, C.testing, C.dependency], borderWidth: 2 }]
+    },
+    options: { cutout: '62%', plugins: { legend: { position: 'right' },
+               tooltip: { callbacks: { label: c => ` ${c.label}: ${c.parsed} h` } } } }
+  });
+
+  new Chart(document.getElementById('byFile'), {
+    type: 'bar',
+    data: {
+      labels: {{ (files | selectattr('hours', '>', 0) | list)[:8] | map(attribute='path') | list | tojson }}.map(p => p.split('/').pop()),
+      datasets: [{ data: {{ (files | selectattr('hours', '>', 0) | list)[:8] | map(attribute='hours') | list | tojson }}, backgroundColor: C.complexity, borderRadius: 4 }]
+    },
+    options: { indexAxis: 'y', plugins: { legend: { display: false },
+               tooltip: { callbacks: { label: c => ` ${c.parsed.x} h` } } },
+               scales: { x: { beginAtZero: true, title: { display: true, text: 'hours of debt' } } } }
+  });
+
+  const labels = {{ history | map(attribute='started_at') | map('string') | list | tojson }}.map(s => s.slice(0, 16).replace('T', ' '));
+  new Chart(document.getElementById('trend'), {
+    type: 'line',
+    data: { labels,
+      datasets: [{ label: 'Debt hours', data: {{ history | map(attribute='total_hours') | list | tojson }},
+                   borderColor: C.complexity, backgroundColor: 'rgba(180,83,10,.12)', fill: true, tension: .3, pointRadius: 6 }] },
+    options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, title: { display: true, text: 'hours' } } } }
+  });
+</script>
+{% endif %}
+{% endblock %}

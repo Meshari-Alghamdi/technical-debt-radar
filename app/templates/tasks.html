@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Tasks · Technical Debt Radar{% endblock %}
+{% block content %}
+<section>
+  <h1>{% if user.role == "developer" %}My tasks{% else %}All assignments{% endif %}</h1>
+  <p class="lede">Status is verified by the tool: when a repository is scanned again and the finding is gone, the task becomes <b>fixed</b> automatically.</p>
+  {% if not tasks %}
+    <p class="empty">{% if user.role == "developer" %}Nothing assigned to you yet.{% else %}No assignments yet — open a report and assign findings to developers.{% endif %}</p>
+  {% else %}
+  <table>
+    <thead><tr><th>Finding</th><th>Repository</th>{% if user.role != "developer" %}<th>Assignee</th>{% endif %}<th>Status</th><th></th></tr></thead>
+    <tbody>
+    {% for t in tasks %}
+      <tr>
+        <td>{{ t.title }}<div class="muted small">{{ t.issue_key }}</div></td>
+        <td>{{ repos[t.repo_id].name }}</td>
+        {% if user.role != "developer" %}<td>{{ users[t.assignee_id].name }}</td>{% endif %}
+        <td><span class="status s-{{ t.status }}">{{ t.status.replace("_", " ") }}</span>
+            {% if t.fixed_at %}<div class="muted small">{{ t.fixed_at.strftime("%d %b %Y") }}</div>{% endif %}</td>
+        <td>{% if t.status == "open" and (t.assignee_id == user.id or user.role == "lead") %}
+              <form method="post" action="/assignment/{{ t.id }}/start"><button class="ghost" type="submit">Start</button></form>
+            {% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endblock %}
